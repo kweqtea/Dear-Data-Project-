@@ -13,6 +13,14 @@
 //   stem on the right      = mood before -> after
 //   mods: speed rings (DT NC HT), HD fades the circle, and marks on the
 //         left for HR EZ FL NF RX (colours from my mod menu)
+//
+// Each glyph pops in like an osu! hit circle: an approach circle shrinks
+// onto it, then it appears with a small bounce and a burst ring.
+
+// Pop-in timing, in milliseconds.
+final float APPROACH_MS = 450;   // how long the approach circle takes to close
+final float POP_MS = 220;        // bounce + burst after the "hit"
+final float POP_GAP = 22;        // delay between one play and the next
 
 class Play {
   // ---- the data (one field per CSV column) ----
@@ -27,11 +35,11 @@ class Play {
   String rank;        // SS, S, A, B, C, D, FAIL
   float accuracy;     // 0-100
   int misses;
-  String mapStyle;    // JUMP, SPEED, HYBRID, READING, TECH
+  String mapStyle;    // JUMP, SPEED, HYBRID, READING, TECH, ALT
   int moodBefore;     // 1-5
   int moodAfter;      // 1-5
   int energy;         // 1-5
-  String place;       // HOME, UNI, TRANSIT, OTHER
+  String place;       // HOME, UNI, OTHER
   String note;        // free text, shown on hover
   String song;        // song title, may be empty
   String difficulty;  // difficulty name, may be empty
@@ -40,6 +48,8 @@ class Play {
   // ---- where it is drawn ----
   float x, y;         // centre of the cell
   float cellSize;     // height of the cell; the glyph fits inside it
+  float hitTime = -100000;  // millis() when this circle gets "hit" and appears
+  boolean inCard = false;   // true while drawing the copy in the selected card
 
   Play(TableRow row) {
     id = int(cell(row, "id"));
@@ -251,14 +261,55 @@ class Play {
     return 4;
   }
 
+  // True if this play passes the filter buttons (Filters.pde).
+  boolean isShown() {
+    return filters == null || filters.accepts(this);
+  }
+
+  // Start the pop-in animation after `delay` milliseconds.
+  void startPop(float delay) {
+    hitTime = millis() + APPROACH_MS + delay;
+  }
+
+  // Milliseconds since the hit: negative while the approach circle is
+  // still closing in.
+  float popTime() {
+    return millis() - hitTime;
+  }
+
   void display(boolean hovered, boolean selected) {
     String letter = rankLetter();
     color c = rankColour(letter, hasMod("HD") || hasMod("FL"));
     float r = radius();
     float cx = -cellSize * 0.1;
 
+    // filtered out: just a faint outline, so the day keeps its shape
+    if (!isShown() && !inCard) {
+      noFill();
+      stroke(255, 30);
+      strokeWeight(1);
+      ellipse(x + cx, y, r * 2, r * 2);
+      return;
+    }
+
+    // pop-in: nothing yet, then the approach circle, then the glyph
+    float t = popTime();
+    if (t < -APPROACH_MS) return;
+    if (t < 0) {
+      drawApproach(cx, r, c, t);
+      return;
+    }
+
     pushMatrix();
     translate(x, y);
+    if (t < POP_MS) {
+      float k = t / POP_MS;           // 0 -> 1
+      scale(1 + 0.25 * sin(k * PI));  // grows a little, then settles
+      noFill();
+      stroke(255, 255 * (1 - k));     // burst ring, like a 300 hit
+      strokeWeight(2);
+      ellipse(cx, 0, r * (2 + k * 2.5), r * (2 + k * 2.5));
+    }
 
     // accuracy: an arc round the circle, empty at MIN_ACCURACY, full at 100%
     float ringR = cellSize * 0.42;
@@ -286,11 +337,11 @@ class Play {
     // rank letter, when there is room for it
     if (cellSize >= 22) {
       fill(passed ? BG : c, alpha);
-      textFont(boldFont);
+      useBold(true);
       textAlign(CENTER, CENTER);
       textSize(max(7, r * 1.05));
       text(letter, cx, -r * 0.08);
-      textFont(bodyFont);
+      useBold(false);
     }
 
     drawMoodStem();
@@ -313,9 +364,27 @@ class Play {
     float oldX = x;
     float oldY = y;
     float oldSize = cellSize;
+    float oldHit = hitTime;
+    hitTime = -100000;          // the card copy never animates
+    inCard = true;
     setPosition(px, py, size);
     display(false, false);
+    inCard = false;
     setPosition(oldX, oldY, oldSize);
+    hitTime = oldHit;
+  }
+
+  // Before the hit: a ring in the rank colour shrinking onto a faint circle.
+  void drawApproach(float cx, float r, color c, float t) {
+    float k = (t + APPROACH_MS) / APPROACH_MS;   // 0 -> 1 as it closes
+    noFill();
+    stroke(255, 40 * k);
+    strokeWeight(1);
+    ellipse(x + cx, y, r * 2, r * 2);
+    stroke(c, 255 * k);
+    strokeWeight(max(1.2, cellSize * 0.05));
+    float ar = lerp(r * 3.2, r, k);
+    ellipse(x + cx, y, ar * 2, ar * 2);
   }
 
   // The play's details for the selected play card, one line each.
